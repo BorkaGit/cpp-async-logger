@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(cpp_async_logger LANGUAGES CXX)
 
+option(ASYNC_LOGGER_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -57,13 +59,24 @@ target_link_libraries(AsyncLoggerTests PRIVATE
 include(GoogleTest)
 gtest_discover_tests(AsyncLoggerTests)
 
-if (THREADPOOL_ENABLE_TSAN)
+if (ASYNC_LOGGER_ENABLE_TSAN)
     target_compile_options(AsyncLoggerTests PRIVATE
     -fsanitize=thread
     -fno-omit-frame-pointer
     -g
-    -01
+    -O1
     )
+
+    target_compile_options(AsyncLoggerLib PRIVATE
+    -fsanitize=thread
+    -fno-omit-frame-pointer
+    -g
+    -O1
+)
+
+    target_link_options(AsyncLoggerApp PRIVATE
+    -fsanitize=thread
+  )
 
     target_link_options(AsyncLoggerTests PRIVATE
     -fsanitize=thread

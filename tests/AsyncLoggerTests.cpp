@@ -111,3 +111,111 @@ TEST(AsyncLoggerTests, DrainsQueueOnDestruction)
 
     EXPECT_EQ(lines.size(), 10000);
 }
+
+TEST(AsyncLoggerTests, FlushWritesPendingMessages)
+{
+    const auto path = std::filesystem::temp_directory_path()
+       / "async_logger_flush_writes_pending_messages_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    const std::string expected_line = "Hello world";
+
+    for (int i = 0; i < 100; ++i) {
+        logger.Log(expected_line);
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 100);
+
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_EQ(lines[i], expected_line);
+    }
+}
+
+TEST(AsyncLoggerTests, FlushOnEmptyQueue)
+{
+    const auto path = std::filesystem::temp_directory_path()
+   / "async_logger_flush_on_empty_queue_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    EXPECT_TRUE(lines.empty());
+}
+
+TEST(AsyncLoggerTests, LoggingAfterFlush)
+{
+    const auto path = std::filesystem::temp_directory_path()
+         / "async_logger_logging_after_flush_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    const std::string before_flush_message_sample = "Before flush";
+
+    for (int i = 0; i < 100; ++i) {
+        logger.Log(before_flush_message_sample);
+    }
+
+    logger.Flush();
+
+    const std::string after_flush_message_sample = "After flush";
+
+    for (int i = 0; i < 100; ++i) {
+        logger.Log(after_flush_message_sample);
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 200);
+
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_EQ(lines[i], before_flush_message_sample);
+    }
+
+    for (int i = 100; i < 200; ++i) {
+        EXPECT_EQ(lines[i], after_flush_message_sample);
+    }
+}
+
+TEST(AsyncLoggerTests, ConcurrentFlush)
+{
+    const auto path = std::filesystem::temp_directory_path()
+            / "async_logger_concurrent_flush_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    std::vector<std::thread> producers;
+
+    for (int i = 0; i < 3; ++i) {
+        producers.emplace_back([&logger]() {
+            for (int j = 0; j < 100; ++j) {
+                logger.Log("Some message from producers");
+            }
+            logger.Flush();
+        });
+    }
+
+    for (auto& t : producers)
+        t.join();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    EXPECT_EQ(lines.size(), 300);
+}

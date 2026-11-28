@@ -3,10 +3,12 @@
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <queue>
 #include <string>
 #include <thread>
+#include <variant>
 
 class AsyncLogger {
 public:
@@ -16,13 +18,17 @@ public:
 
     void Log(std::string message);
 
+    void Flush();
+
     AsyncLogger(const AsyncLogger&) = delete;
     AsyncLogger& operator=(const AsyncLogger&) = delete;
 
 private:
     void WriterLoop();
 
-    std::queue<std::string> m_logQueue;
+    using LogTask = std::variant<std::string, std::promise<void>>;
+
+    std::queue<LogTask> m_logQueue;
 
     std::mutex m_mutex;
     std::condition_variable cv;
