@@ -57,7 +57,10 @@ target_link_libraries(AsyncLoggerTests PRIVATE
 )
 
 include(GoogleTest)
-gtest_discover_tests(AsyncLoggerTests)
+gtest_discover_tests(AsyncLoggerTests
+    PROPERTIES
+        TIMEOUT 10
+)
 
 if (ASYNC_LOGGER_ENABLE_TSAN)
     target_compile_options(AsyncLoggerTests PRIVATE

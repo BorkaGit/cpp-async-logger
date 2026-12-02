@@ -219,3 +219,73 @@ TEST(AsyncLoggerTests, ConcurrentFlush)
 
     EXPECT_EQ(lines.size(), 300);
 }
+
+TEST(AsyncLoggerTests, ThrowsOnInvalidFilePath)
+{
+    const auto path = std::filesystem::temp_directory_path()
+            / "nonexistent_async_logger_directory"
+            / "test.log";
+
+    ASSERT_FALSE(std::filesystem::exists(path.parent_path()));
+
+    EXPECT_THROW(AsyncLogger logger(path), std::ios_base::failure);
+}
+
+TEST(AsyncLoggerTests, FlushPropagatesWriteError)
+{
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path);
+
+    logger.Log("Some message");
+
+    EXPECT_THROW(logger.Flush(), std::ios_base::failure);
+}
+
+TEST(AsyncLoggerTests, LogRejectsAfterFailure)
+{
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path);
+
+    logger.Log("Some message");
+
+    ASSERT_THROW(logger.Flush(), std::ios_base::failure);
+
+    EXPECT_THROW(logger.Log("Some message"), std::ios_base::failure);
+}
+
+TEST(AsyncLoggerTests, FlushRejectsAfterFailure)
+{
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path);
+
+    logger.Log("Some message");
+
+    ASSERT_THROW(logger.Flush(), std::ios_base::failure);
+
+    EXPECT_THROW(logger.Flush(), std::ios_base::failure);
+}
+
+TEST(AsyncLoggerTests, ConcurrentFlushOnFailure)
+{
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path);
+
+    logger.Log("Some message");
+
+    std::vector<std::thread> producers;
+
+    for (int i = 0; i < 3; ++i) {
+        producers.emplace_back([&logger]() {
+            ASSERT_THROW(logger.Flush(), std::ios_base::failure);
+        });
+    }
+
+    for (auto& t : producers)
+        t.join();
+
+    
+}
