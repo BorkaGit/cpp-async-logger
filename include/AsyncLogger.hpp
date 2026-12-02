@@ -9,6 +9,43 @@
 #include <string>
 #include <thread>
 #include <variant>
+#include <atomic>
+#include <string_view>
+#include <exception>
+
+enum class LogLevel {
+    Debug,
+    Info,
+    Warning,
+    Error,
+    Critical
+};
+
+struct LogMessage {
+    LogLevel level;
+    std::string message;
+};
+
+constexpr std::string_view LogLevelToString(const LogLevel level) noexcept {
+    switch (level) {
+        case LogLevel::Debug:
+            return "DEBUG";
+
+        case LogLevel::Info:
+            return "INFO";
+
+        case LogLevel::Warning:
+            return "WARNING";
+
+        case LogLevel::Error:
+            return "ERROR";
+
+        case LogLevel::Critical:
+            return "CRITICAL";
+    }
+
+    return "UNKNOWN";
+}
 
 class AsyncLogger {
 public:
@@ -16,7 +53,11 @@ public:
 
     ~AsyncLogger();
 
-    void Log(std::string message);
+    void Log(LogLevel level, std::string message);
+
+    void SetLogLevel(LogLevel level);
+
+    LogLevel GetLogLevel() const;
 
     void Flush();
 
@@ -26,7 +67,9 @@ public:
 private:
     void WriterLoop();
 
-    using LogTask = std::variant<std::string, std::promise<void>>;
+    using LogTask = std::variant<LogMessage, std::promise<void>>;
+
+    std::atomic<LogLevel> m_minimumLevel{LogLevel::Info};
 
     std::exception_ptr m_exception;
 

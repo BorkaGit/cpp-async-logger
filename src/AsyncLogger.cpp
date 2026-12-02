@@ -24,7 +24,15 @@ AsyncLogger::~AsyncLogger() {
     m_thread.join();
 }
 
-void AsyncLogger::Log(std::string message) {
+void AsyncLogger::SetLogLevel(const LogLevel level) {
+    m_minimumLevel.store(level);
+}
+
+LogLevel AsyncLogger::GetLogLevel() const {
+    return m_minimumLevel.load();
+}
+
+void AsyncLogger::Log(LogLevel level, std::string message) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
@@ -36,7 +44,7 @@ void AsyncLogger::Log(std::string message) {
             throw std::runtime_error("Logger is finished");
         }
 
-        m_logQueue.emplace(std::move(message));
+        m_logQueue.emplace(LogMessage{level, std::move(message)});
     }
 
     cv.notify_one();
@@ -83,8 +91,9 @@ void AsyncLogger::WriterLoop() {
         lock.unlock();
 
         try {
-            if (std::holds_alternative<std::string>(log_task)) {
-                m_file << std::get<std::string>(log_task) << '\n';
+            if (std::holds_alternative<LogMessage>(log_task)) {
+                const LogMessage& logMessage = std::get<LogMessage>(log_task);
+                m_file << "[" <<  LogLevelToString(logMessage.level) << "]" << " " << logMessage.message  << '\n';
             }
             else if (std::holds_alternative<std::promise<void>>(log_task)) {
 
