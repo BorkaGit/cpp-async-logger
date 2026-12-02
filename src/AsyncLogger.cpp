@@ -5,10 +5,9 @@
 #include <utility>
 
 AsyncLogger::AsyncLogger(const std::filesystem::path& filename) {
+    m_file.exceptions(std::ios::badbit | std::ios::failbit);
     m_file.open(filename, std::ios::app);
-    if (!m_file.is_open()) {
-        throw std::runtime_error("Failed to open file");
-    }
+
 
     m_thread = std::thread(&AsyncLogger::WriterLoop, this);
 }
@@ -29,11 +28,15 @@ void AsyncLogger::Log(std::string message) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
+        if (m_exception) {
+            std::rethrow_exception(m_exception);
+        }
+
         if (finished) {
             throw std::runtime_error("Logger is finished");
         }
 
-        m_logQueue.push(std::move(message));
+        m_logQueue.emplace(std::move(message));
     }
 
     cv.notify_one();
@@ -46,6 +49,10 @@ void AsyncLogger::Flush() {
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+
+        if (m_exception) {
+            std::rethrow_exception(m_exception);
+        }
 
         if (finished) {
             throw std::runtime_error("Logger is finished");
@@ -75,14 +82,38 @@ void AsyncLogger::WriterLoop() {
 
         lock.unlock();
 
-        if (std::holds_alternative<std::string>(log_task)) {
-            m_file << std::get<std::string>(log_task) << '\n';
+        try {
+            if (std::holds_alternative<std::string>(log_task)) {
+                m_file << std::get<std::string>(log_task) << '\n';
+            }
+            else if (std::holds_alternative<std::promise<void>>(log_task)) {
+
+                m_file.flush();
+
+                std::get<std::promise<void>>(log_task).set_value();
+            }
         }
-        else if (std::holds_alternative<std::promise<void>>(log_task)) {
+        catch (...) {
+            lock.lock();
+            m_exception = std::current_exception();
 
-            m_file.flush();
+            if (std::holds_alternative<std::promise<void>>(log_task)) {
+                std::get<std::promise<void>>(log_task).set_exception(m_exception);
+            }
 
-            std::get<std::promise<void>>(log_task).set_value();
+            std::queue<LogTask> temp_queue;
+            m_logQueue.swap(temp_queue);
+
+            finished = true;
+            lock.unlock();
+            while (!temp_queue.empty()) {
+                if (std::holds_alternative<std::promise<void>>(temp_queue.front())) {
+                    std::get<std::promise<void>>(temp_queue.front()).set_exception(m_exception);
+                }
+                temp_queue.pop();
+            }
+
+            return;
         }
     }
 }

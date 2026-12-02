@@ -28,6 +28,8 @@ private:
 
     using LogTask = std::variant<std::string, std::promise<void>>;
 
+    std::exception_ptr m_exception;
+
     std::queue<LogTask> m_logQueue;
 
     std::mutex m_mutex;
