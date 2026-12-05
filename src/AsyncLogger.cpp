@@ -1,6 +1,5 @@
 #include "AsyncLogger.hpp"
 
-#include <math.h>
 #include <stdexcept>
 #include <utility>
 
@@ -25,11 +24,11 @@ AsyncLogger::~AsyncLogger() {
 }
 
 void AsyncLogger::SetLogLevel(const LogLevel level) {
-    m_minimumLevel.store(level);
+    m_minimumLevel.store(level, std::memory_order_relaxed);
 }
 
 LogLevel AsyncLogger::GetLogLevel() const {
-    return m_minimumLevel.load();
+    return m_minimumLevel.load(std::memory_order_relaxed);
 }
 
 void AsyncLogger::Log(LogLevel level, std::string message) {
@@ -42,6 +41,10 @@ void AsyncLogger::Log(LogLevel level, std::string message) {
 
         if (finished) {
             throw std::runtime_error("Logger is finished");
+        }
+
+        if (level < GetLogLevel()) {
+            return;
         }
 
         m_logQueue.emplace(LogMessage{level, std::move(message)});

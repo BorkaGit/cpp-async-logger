@@ -7,6 +7,19 @@
 #include <vector>
 #include <stdexcept>
 #include <utility>
+#include <string_view>
+#include <array>
+#include <ranges>
+#include <barrier>
+
+static std::string MakeExpectedLogLine(std::string_view level, std::string_view message) {
+    std::string expected_line;
+    expected_line.append("[");
+    expected_line.append(level);
+    expected_line.append("] ");
+    expected_line.append(message);
+    return expected_line;
+}
 
 static std::vector<std::string> ReadLines(const std::filesystem::path& path) {
     std::ifstream file(path);
@@ -26,7 +39,9 @@ static std::vector<std::string> ReadLines(const std::filesystem::path& path) {
 
 TEST(AsyncLoggerTests, WritesSingleMessage) {
 
+    constexpr auto expected_level = LogLevel::Info;
     const std::string expected_line = "single_message_line";
+    const std::string expected_log_line = MakeExpectedLogLine("INFO", expected_line);
 
     const auto path = std::filesystem::temp_directory_path()
               / "async_logger_single_test.log";
@@ -35,13 +50,13 @@ TEST(AsyncLoggerTests, WritesSingleMessage) {
     {
         AsyncLogger logger(path);
 
-        logger.Log(expected_line);
+        logger.Log(expected_level, expected_line);
     }
 
     const std::vector<std::string> lines = ReadLines(path);
 
     ASSERT_EQ(lines.size(), 1);
-    EXPECT_EQ(lines[0], expected_line);
+    EXPECT_EQ(lines[0], expected_log_line);
 }
 
 TEST(AsyncLoggerTests, WritesMultipleMessages)
@@ -55,7 +70,7 @@ TEST(AsyncLoggerTests, WritesMultipleMessages)
         AsyncLogger logger(path);
 
         for (int i = 0; i < 100; ++i) {
-            logger.Log("Hello world");
+            logger.Log(LogLevel::Info, "Hello world");
         }
     }
 
@@ -78,7 +93,7 @@ TEST(AsyncLoggerTests, ConcurrentLogging)
         for (int i = 0; i < 3; ++i) {
             producers.emplace_back([&logger]() {
                 for (int j = 0; j < 100; ++j) {
-                    logger.Log("Some message from producers");
+                    logger.Log(LogLevel::Info, "Some message from producers");
                 }
             });
         }
@@ -103,7 +118,7 @@ TEST(AsyncLoggerTests, DrainsQueueOnDestruction)
         AsyncLogger logger(path);
 
         for (int i = 0; i < 10000; ++i) {
-            logger.Log("Hello world");
+            logger.Log(LogLevel::Info, "Hello world");
         }
     }
 
@@ -121,10 +136,12 @@ TEST(AsyncLoggerTests, FlushWritesPendingMessages)
 
     AsyncLogger logger(path);
 
+    constexpr auto expected_level = LogLevel::Info;
     const std::string expected_line = "Hello world";
+    const std::string expected_log_line = MakeExpectedLogLine("INFO", expected_line);
 
     for (int i = 0; i < 100; ++i) {
-        logger.Log(expected_line);
+        logger.Log(expected_level, expected_line);
     }
 
     logger.Flush();
@@ -134,7 +151,7 @@ TEST(AsyncLoggerTests, FlushWritesPendingMessages)
     ASSERT_EQ(lines.size(), 100);
 
     for (int i = 0; i < 100; ++i) {
-        EXPECT_EQ(lines[i], expected_line);
+        EXPECT_EQ(lines[i], expected_log_line);
     }
 }
 
@@ -163,18 +180,22 @@ TEST(AsyncLoggerTests, LoggingAfterFlush)
 
     AsyncLogger logger(path);
 
+    constexpr auto before_flush_expected_level = LogLevel::Info;
     const std::string before_flush_message_sample = "Before flush";
+    const std::string before_flush_expected_log_line = MakeExpectedLogLine("INFO", before_flush_message_sample);
 
     for (int i = 0; i < 100; ++i) {
-        logger.Log(before_flush_message_sample);
+        logger.Log(before_flush_expected_level, before_flush_message_sample);
     }
 
     logger.Flush();
 
+    constexpr auto after_flush_expected_level = LogLevel::Info;
     const std::string after_flush_message_sample = "After flush";
+    const std::string after_flush_expected_log_line = MakeExpectedLogLine("INFO", after_flush_message_sample);
 
     for (int i = 0; i < 100; ++i) {
-        logger.Log(after_flush_message_sample);
+        logger.Log(after_flush_expected_level, after_flush_message_sample);
     }
 
     logger.Flush();
@@ -184,11 +205,11 @@ TEST(AsyncLoggerTests, LoggingAfterFlush)
     ASSERT_EQ(lines.size(), 200);
 
     for (int i = 0; i < 100; ++i) {
-        EXPECT_EQ(lines[i], before_flush_message_sample);
+        EXPECT_EQ(lines[i], before_flush_expected_log_line);
     }
 
     for (int i = 100; i < 200; ++i) {
-        EXPECT_EQ(lines[i], after_flush_message_sample);
+        EXPECT_EQ(lines[i], after_flush_expected_log_line);
     }
 }
 
@@ -206,7 +227,7 @@ TEST(AsyncLoggerTests, ConcurrentFlush)
     for (int i = 0; i < 3; ++i) {
         producers.emplace_back([&logger]() {
             for (int j = 0; j < 100; ++j) {
-                logger.Log("Some message from producers");
+                logger.Log(LogLevel::Info, "Some message from producers");
             }
             logger.Flush();
         });
@@ -237,7 +258,7 @@ TEST(AsyncLoggerTests, FlushPropagatesWriteError)
 
     AsyncLogger logger(path);
 
-    logger.Log("Some message");
+    logger.Log(LogLevel::Info, "Some message");
 
     EXPECT_THROW(logger.Flush(), std::ios_base::failure);
 }
@@ -248,11 +269,11 @@ TEST(AsyncLoggerTests, LogRejectsAfterFailure)
 
     AsyncLogger logger(path);
 
-    logger.Log("Some message");
+    logger.Log(LogLevel::Info, "Some message");
 
     ASSERT_THROW(logger.Flush(), std::ios_base::failure);
 
-    EXPECT_THROW(logger.Log("Some message"), std::ios_base::failure);
+    EXPECT_THROW(logger.Log(LogLevel::Info,"Some message"), std::ios_base::failure);
 }
 
 TEST(AsyncLoggerTests, FlushRejectsAfterFailure)
@@ -261,7 +282,7 @@ TEST(AsyncLoggerTests, FlushRejectsAfterFailure)
 
     AsyncLogger logger(path);
 
-    logger.Log("Some message");
+    logger.Log(LogLevel::Info, "Some message");
 
     ASSERT_THROW(logger.Flush(), std::ios_base::failure);
 
@@ -274,7 +295,7 @@ TEST(AsyncLoggerTests, ConcurrentFlushOnFailure)
 
     AsyncLogger logger(path);
 
-    logger.Log("Some message");
+    logger.Log(LogLevel::Info, "Some message");
 
     std::vector<std::thread> producers;
 
@@ -286,6 +307,243 @@ TEST(AsyncLoggerTests, ConcurrentFlushOnFailure)
 
     for (auto& t : producers)
         t.join();
+}
 
-    
+TEST(AsyncLoggerTests, DefaultLogLevelIsInfo)
+{
+    const auto path = std::filesystem::temp_directory_path()
+              / "async_logger_default_log_level_is_info_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Info);
+}
+
+TEST(AsyncLoggerTests, SetAndGetLogLevel)
+{
+    const auto path = std::filesystem::temp_directory_path()
+             / "async_logger_set_and_get_log_level_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    logger.SetLogLevel(LogLevel::Debug);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Debug);
+
+    logger.SetLogLevel(LogLevel::Info);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Info);
+
+    logger.SetLogLevel(LogLevel::Warning);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Warning);
+
+    logger.SetLogLevel(LogLevel::Error);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Error);
+
+    logger.SetLogLevel(LogLevel::Critical);
+
+    EXPECT_EQ(logger.GetLogLevel(), LogLevel::Critical);
+}
+
+TEST(AsyncLoggerTests, WritesLogLevelPrefix)
+{
+    const auto path = std::filesystem::temp_directory_path()
+             / "async_logger_writes_log_level_prefix_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    logger.SetLogLevel(LogLevel::Debug);
+
+    constexpr std::array<std::pair<LogLevel, std::string_view>, 5> levels{
+        {
+            {LogLevel::Debug, "DEBUG" },
+            {LogLevel::Info, "INFO" },
+            {LogLevel::Warning, "WARNING" },
+            {LogLevel::Error, "ERROR" },
+            {LogLevel::Critical, "CRITICAL" }
+        }
+    };
+
+    const std::string example_message = "Test message";
+
+    for (const auto &level: levels | std::views::keys) {
+        logger.Log(level, example_message);
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), levels.size());
+
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        EXPECT_EQ(lines[i], MakeExpectedLogLine(levels[i].second, example_message)) << "Log line index: " << i;
+    }
+}
+
+TEST(AsyncLoggerTests, FiltersBelowMinimumLevel)
+{
+    const auto path = std::filesystem::temp_directory_path()
+             / "async_logger_filters_below_minimum_level_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    constexpr std::array<std::pair<LogLevel, std::string_view>, 5> levels{
+        {
+            {LogLevel::Debug, "DEBUG" },
+            {LogLevel::Info, "INFO" },
+            {LogLevel::Warning, "WARNING" },
+            {LogLevel::Error, "ERROR" },
+            {LogLevel::Critical, "CRITICAL" }
+        }
+    };
+
+    constexpr std::size_t minimum_levels_index = 2;
+
+    logger.SetLogLevel(levels[minimum_levels_index].first);
+
+    const std::string example_message = "Test message";
+
+    for (const auto &level: levels | std::views::keys) {
+        logger.Log(level, example_message);
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), levels.size() - minimum_levels_index);
+
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        EXPECT_EQ(lines[i], MakeExpectedLogLine(levels[i + minimum_levels_index].second, example_message)) << "Log line index: " << i;
+    }
+}
+
+TEST(AsyncLoggerTests, ChangingLogLevel)
+{
+    const auto path = std::filesystem::temp_directory_path()
+             / "async_logger_changing_log_level_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    logger.SetLogLevel(LogLevel::Warning);
+
+    const std::string example_message_first_info = "First info";
+
+    logger.Log(LogLevel::Info, example_message_first_info);
+
+    const std::string example_message_first_warning = "First warning";
+
+    logger.Log(LogLevel::Warning, example_message_first_warning);
+
+    logger.SetLogLevel(LogLevel::Debug);
+
+    const std::string example_message_second_debug = "Second debug";
+
+    logger.Log(LogLevel::Debug, example_message_second_debug);
+
+    const std::string example_message_second_info = "Second info";
+
+    logger.Log(LogLevel::Info, example_message_second_info);
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 3);
+
+    EXPECT_EQ(lines[0], MakeExpectedLogLine("WARNING", example_message_first_warning));
+    EXPECT_EQ(lines[1], MakeExpectedLogLine("DEBUG", example_message_second_debug));
+    EXPECT_EQ(lines[2], MakeExpectedLogLine("INFO", example_message_second_info));
+}
+
+TEST(AsyncLoggerTests, ConcurrentLogLevelChanges)
+{
+    const auto path = std::filesystem::temp_directory_path()
+             / "async_logger_concurrent_log_level_changes_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    std::barrier start_barrier(4);
+
+    std::thread level_thread([&logger, &start_barrier]() {
+        start_barrier.arrive_and_wait();
+        for (std::size_t i = 0; i < 1000; ++i) {
+            logger.SetLogLevel(LogLevel::Debug);
+            logger.SetLogLevel(LogLevel::Warning);
+        }
+    });
+
+    std::vector<std::thread> producers;
+
+    const std::string example_message_info = "Info message";
+    const std::string example_message_error = "Error message";
+
+
+    for (int i = 0; i < 3; ++i) {
+        producers.emplace_back([&logger, &example_message_info, &example_message_error, &start_barrier]() {
+            start_barrier.arrive_and_wait();
+            for (std::size_t j = 0; j < 1000; ++j) {
+                logger.Log(LogLevel::Info, example_message_info);
+                logger.Log(LogLevel::Error, example_message_error);
+            }
+        });
+    }
+
+    level_thread.join();
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    std::size_t info_line_count = 0;
+    std::size_t error_line_count = 0;
+
+   const std::string expected_info_line = MakeExpectedLogLine("INFO", example_message_info);
+   const std::string expected_error_line = MakeExpectedLogLine("ERROR", example_message_error);
+
+    for (const auto& line : lines) {
+        if (line == expected_info_line) {
+            ++info_line_count;
+        }
+        else if (line == expected_error_line) {
+            ++error_line_count;
+        }
+    }
+
+    EXPECT_LE(info_line_count, 3000);
+    EXPECT_EQ(error_line_count, 3000);
+    EXPECT_EQ(lines.size(), info_line_count + error_line_count);
+}
+
+TEST(AsyncLoggerTests, FilteredLogRejectsAfterFailure) {
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path);
+
+    logger.SetLogLevel(LogLevel::Warning);
+
+    logger.Log(LogLevel::Error, "Error message");
+
+    ASSERT_THROW(logger.Flush(), std::ios_base::failure);
+
+    EXPECT_THROW(logger.Log(LogLevel::Debug, "Debug message"), std::ios_base::failure);
 }
