@@ -11,10 +11,14 @@
 #include <array>
 #include <ranges>
 #include <barrier>
+#include <regex>
+#include <ctime>
+#include <sstream>
+#include <iomanip>
 
 static std::string MakeExpectedLogLine(std::string_view level, std::string_view message) {
     std::string expected_line;
-    expected_line.append("[");
+    expected_line.append(" [");
     expected_line.append(level);
     expected_line.append("] ");
     expected_line.append(message);
@@ -56,7 +60,7 @@ TEST(AsyncLoggerTests, WritesSingleMessage) {
     const std::vector<std::string> lines = ReadLines(path);
 
     ASSERT_EQ(lines.size(), 1);
-    EXPECT_EQ(lines[0], expected_log_line);
+    EXPECT_TRUE(lines[0].ends_with(expected_log_line));
 }
 
 TEST(AsyncLoggerTests, WritesMultipleMessages)
@@ -151,7 +155,7 @@ TEST(AsyncLoggerTests, FlushWritesPendingMessages)
     ASSERT_EQ(lines.size(), 100);
 
     for (int i = 0; i < 100; ++i) {
-        EXPECT_EQ(lines[i], expected_log_line);
+        EXPECT_TRUE(lines[i].ends_with(expected_log_line));
     }
 }
 
@@ -205,11 +209,11 @@ TEST(AsyncLoggerTests, LoggingAfterFlush)
     ASSERT_EQ(lines.size(), 200);
 
     for (int i = 0; i < 100; ++i) {
-        EXPECT_EQ(lines[i], before_flush_expected_log_line);
+        EXPECT_TRUE(lines[i].ends_with(before_flush_expected_log_line));
     }
 
     for (int i = 100; i < 200; ++i) {
-        EXPECT_EQ(lines[i], after_flush_expected_log_line);
+        EXPECT_TRUE(lines[i].ends_with(after_flush_expected_log_line));
     }
 }
 
@@ -385,7 +389,7 @@ TEST(AsyncLoggerTests, WritesLogLevelPrefix)
     ASSERT_EQ(lines.size(), levels.size());
 
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        EXPECT_EQ(lines[i], MakeExpectedLogLine(levels[i].second, example_message)) << "Log line index: " << i;
+        EXPECT_TRUE(lines[i].ends_with(MakeExpectedLogLine(levels[i].second, example_message)));
     }
 }
 
@@ -425,7 +429,7 @@ TEST(AsyncLoggerTests, FiltersBelowMinimumLevel)
     ASSERT_EQ(lines.size(), levels.size() - minimum_levels_index);
 
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        EXPECT_EQ(lines[i], MakeExpectedLogLine(levels[i + minimum_levels_index].second, example_message)) << "Log line index: " << i;
+        EXPECT_TRUE(lines[i].ends_with(MakeExpectedLogLine(levels[i + minimum_levels_index].second, example_message)));
     }
 }
 
@@ -464,9 +468,9 @@ TEST(AsyncLoggerTests, ChangingLogLevel)
 
     ASSERT_EQ(lines.size(), 3);
 
-    EXPECT_EQ(lines[0], MakeExpectedLogLine("WARNING", example_message_first_warning));
-    EXPECT_EQ(lines[1], MakeExpectedLogLine("DEBUG", example_message_second_debug));
-    EXPECT_EQ(lines[2], MakeExpectedLogLine("INFO", example_message_second_info));
+    EXPECT_TRUE(lines[0].ends_with(MakeExpectedLogLine("WARNING", example_message_first_warning)));
+    EXPECT_TRUE(lines[1].ends_with(MakeExpectedLogLine("DEBUG", example_message_second_debug)));
+    EXPECT_TRUE(lines[2].ends_with(MakeExpectedLogLine("INFO", example_message_second_info)));
 }
 
 TEST(AsyncLoggerTests, ConcurrentLogLevelChanges)
@@ -521,10 +525,10 @@ TEST(AsyncLoggerTests, ConcurrentLogLevelChanges)
    const std::string expected_error_line = MakeExpectedLogLine("ERROR", example_message_error);
 
     for (const auto& line : lines) {
-        if (line == expected_info_line) {
+        if (line.ends_with(expected_info_line)) {
             ++info_line_count;
         }
-        else if (line == expected_error_line) {
+        else if (line.ends_with(expected_error_line)) {
             ++error_line_count;
         }
     }
@@ -534,7 +538,8 @@ TEST(AsyncLoggerTests, ConcurrentLogLevelChanges)
     EXPECT_EQ(lines.size(), info_line_count + error_line_count);
 }
 
-TEST(AsyncLoggerTests, FilteredLogRejectsAfterFailure) {
+TEST(AsyncLoggerTests, FilteredLogRejectsAfterFailure)
+{
     constexpr auto path = "/dev/full";
 
     AsyncLogger logger(path);
@@ -546,4 +551,157 @@ TEST(AsyncLoggerTests, FilteredLogRejectsAfterFailure) {
     ASSERT_THROW(logger.Flush(), std::ios_base::failure);
 
     EXPECT_THROW(logger.Log(LogLevel::Debug, "Debug message"), std::ios_base::failure);
+}
+
+TEST(AsyncLoggerTests, WritesTimestamp)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_writes_timestamp_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    logger.Log(LogLevel::Info, "Info message");
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 1);
+
+    const std::regex pattern(R"(^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}Z\])");
+
+    EXPECT_TRUE(std::regex_search(lines[0], pattern));
+}
+
+TEST(AsyncLoggerTests, TimestampMatchesLoggingTime)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_timestamp_matches_logging_time_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    const auto time_before = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+
+    logger.Log(LogLevel::Info, "Info message");
+
+    const auto time_after = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 1);
+
+    const std::regex pattern(R"(^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}Z\])");
+
+    ASSERT_TRUE(std::regex_search(lines[0], pattern));
+
+    const std::string date_time_string = lines[0].substr(1, 19);
+    const std::string milliseconds_string = lines[0].substr(21, 3);
+
+    std::istringstream date_time_stream(date_time_string);
+
+    std::tm utc_time{};
+    date_time_stream >> std::get_time(&utc_time, "%Y-%m-%d %H:%M:%S");
+
+    ASSERT_FALSE(date_time_stream.fail());
+
+    const int milliseconds = std::stoi(milliseconds_string);
+
+    const std::time_t epoch_seconds  = timegm(&utc_time);
+
+    ASSERT_NE(epoch_seconds, -1);
+
+    const auto whole_seconds = std::chrono::system_clock::from_time_t(epoch_seconds);
+
+    const auto logged_timestamp = whole_seconds + std::chrono::milliseconds(milliseconds);
+
+    EXPECT_GE(logged_timestamp, time_before);
+    EXPECT_LE(logged_timestamp, time_after);
+}
+
+TEST(AsyncLoggerTests, WritesProducerThreadId)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_writes_producer_thread_id_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    const std::thread::id producer_thread_id = std::this_thread::get_id();
+
+    logger.Log(LogLevel::Info, "Info message");
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 1);
+
+    std::ostringstream stream;
+
+    stream << "[Thread: " << producer_thread_id << ']';
+
+    ASSERT_FALSE(stream.fail());
+
+    EXPECT_NE(lines[0].find(stream.str()), std::string::npos);
+}
+
+TEST(AsyncLoggerTests, ConcurrentProducerThreadIds)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_concurrent_producer_thread_ids_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path);
+
+    std::vector<std::thread> producers;
+
+    std::barrier start_barrier(3);
+
+    std::array<std::thread::id, 3> producer_thread_ids;
+
+    for (std::size_t i = 0; i < 3; ++i) {
+        std::string example_producer_message = "Producer " + std::to_string(i);
+        producers.emplace_back([&producer_thread_ids, i, &start_barrier, &logger, example_producer_message]() {
+            producer_thread_ids[i] = std::this_thread::get_id();
+            start_barrier.arrive_and_wait();
+            for (std::size_t j = 0; j < 100; ++j) {
+                logger.Log(LogLevel::Info, example_producer_message);
+            }
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 300);
+
+    std::array<std::size_t, 3> message_counts{};
+
+    for (const auto& line : lines) {
+        for (std::size_t i = 0; i < producer_thread_ids.size(); ++i) {
+            std::ostringstream stream;
+            stream << "[Thread: " << producer_thread_ids[i] << "] [INFO]" << " Producer " << i;
+            if(line.ends_with(stream.str())) {
+                message_counts[i]++;
+                break;
+            }
+        }
+    }
+
+    for (std::size_t message_count : message_counts) {
+        ASSERT_EQ(message_count, 100);
+    }
 }

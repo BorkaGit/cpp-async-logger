@@ -3,6 +3,8 @@
 #include <thread>
 #include <vector>
 #include <fstream>
+#include <chrono>
+#include <ctime>
 
 static void PrintStreamState(const std::ofstream& file)
 {
@@ -14,28 +16,21 @@ static void PrintStreamState(const std::ofstream& file)
 }
 
 int main() {
+    const std::chrono::time_point time = std::chrono::system_clock::now();
 
-    std::ofstream file("/dev/full");
+    const auto seconds = std::chrono::floor<std::chrono::seconds>(time);
 
-    file.exceptions(std::ios::badbit | std::ios::failbit);
+    const std::time_t time_t = std::chrono::system_clock::to_time_t(seconds);
 
-    std::cout << "After opening: \n";
-    PrintStreamState(file);
+    const std::tm* gmtime = std::gmtime(&time_t);
 
-    file << "Hello world";
+   const auto remainder = time - seconds;
 
-    std::cout << "After writing:\n";
-    PrintStreamState(file);
+    const auto remainder_ms = std::chrono::floor<std::chrono::milliseconds>(remainder);
 
-    try {
-        file.flush();
+    if (gmtime) {
+        std::cout << std::put_time(gmtime,"%Y-%m-%d %H:%M:%S") << '.' << std::setfill('0') << std::setw(3) << remainder_ms.count() << '\n' ;
     }
-    catch (const std::ios_base::failure& e) {
-        std::cerr << "Exception caught: " << e.what() << '\n';
-    }
-
-    std::cout << "After flushing:\n";
-    PrintStreamState(file);
 
     return 0;
 }

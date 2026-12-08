@@ -12,6 +12,7 @@
 #include <atomic>
 #include <string_view>
 #include <exception>
+#include <chrono>
 
 enum class LogLevel {
     Debug,
@@ -24,6 +25,8 @@ enum class LogLevel {
 struct LogMessage {
     LogLevel level;
     std::string message;
+    std::chrono::system_clock::time_point timestamp;
+    std::thread::id threadId;
 };
 
 constexpr std::string_view LogLevelToString(const LogLevel level) noexcept {
