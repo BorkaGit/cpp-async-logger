@@ -13,6 +13,7 @@
 #include <string_view>
 #include <exception>
 #include <chrono>
+#include <cstddef>
 
 enum class LogLevel {
     Debug,
@@ -52,7 +53,7 @@ constexpr std::string_view LogLevelToString(const LogLevel level) noexcept {
 
 class AsyncLogger {
 public:
-    explicit AsyncLogger(const std::filesystem::path& filename);
+    explicit AsyncLogger(const std::filesystem::path& filename, std::size_t capacity = 1024);
 
     ~AsyncLogger();
 
@@ -76,10 +77,13 @@ private:
 
     std::exception_ptr m_exception;
 
+    const std::size_t m_capacity;
+
     std::queue<LogTask> m_logQueue;
 
     std::mutex m_mutex;
-    std::condition_variable cv;
+    std::condition_variable m_notEmpty;
+    std::condition_variable m_notFull;
 
     bool finished = false;
 

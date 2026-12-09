@@ -30,7 +30,10 @@ namespace {
     }
 }
 
-AsyncLogger::AsyncLogger(const std::filesystem::path& filename) {
+AsyncLogger::AsyncLogger(const std::filesystem::path& filename, const std::size_t capacity) : m_capacity(capacity) {
+    if (capacity == 0) {
+        throw std::invalid_argument("Capacity must be greater than zero");
+    }
     m_file.exceptions(std::ios::badbit | std::ios::failbit);
     m_file.open(filename, std::ios::app);
 
@@ -45,7 +48,7 @@ AsyncLogger::~AsyncLogger() {
         finished = true;
     }
 
-    cv.notify_one();
+    m_notEmpty.notify_one();
 
     m_thread.join();
 }
@@ -60,7 +63,7 @@ LogLevel AsyncLogger::GetLogLevel() const {
 
 void AsyncLogger::Log(LogLevel level, std::string message) {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::unique_lock<std::mutex> lock(m_mutex);
 
         if (m_exception) {
             std::rethrow_exception(m_exception);
@@ -74,19 +77,9 @@ void AsyncLogger::Log(LogLevel level, std::string message) {
             return;
         }
 
-        m_logQueue.emplace(LogMessage{.level = level, .message = std::move(message), .timestamp = std::chrono::system_clock::now(), .threadId = std::this_thread::get_id()});
-    }
-
-    cv.notify_one();
-}
-
-void AsyncLogger::Flush() {
-    std::promise<void> promise;
-
-    std::future<void> future = promise.get_future();
-
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        m_notFull.wait(lock, [&]() {
+           return m_logQueue.size() < m_capacity || finished || m_exception;
+       });
 
         if (m_exception) {
             std::rethrow_exception(m_exception);
@@ -96,10 +89,56 @@ void AsyncLogger::Flush() {
             throw std::runtime_error("Logger is finished");
         }
 
-        m_logQueue.emplace(std::move(promise));
+        try {
+            m_logQueue.emplace(LogMessage{.level = level, .message = std::move(message), .timestamp = std::chrono::system_clock::now(), .threadId = std::this_thread::get_id()});
+        }
+        catch (...) {
+
+            lock.unlock();
+
+            m_notFull.notify_one();
+
+            throw;
+        }
     }
 
-    cv.notify_one();
+    m_notEmpty.notify_one();
+}
+
+void AsyncLogger::Flush() {
+    std::promise<void> promise;
+
+    std::future<void> future = promise.get_future();
+
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+
+        m_notFull.wait(lock, [&]() {
+           return m_logQueue.size() < m_capacity || finished || m_exception;
+       });
+
+        if (m_exception) {
+            std::rethrow_exception(m_exception);
+        }
+
+        if (finished) {
+            throw std::runtime_error("Logger is finished");
+        }
+
+        try {
+            m_logQueue.emplace(std::move(promise));
+        }
+        catch (...) {
+
+            lock.unlock();
+
+            m_notFull.notify_one();
+
+            throw;
+        }
+    }
+
+    m_notEmpty.notify_one();
     future.get();
 }
 
@@ -107,7 +146,7 @@ void AsyncLogger::WriterLoop() {
     while (true) {
         std::unique_lock<std::mutex> lock(m_mutex);
 
-        cv.wait(lock, [&]() {
+        m_notEmpty.wait(lock, [&]() {
             return !m_logQueue.empty() || finished;
         });
 
@@ -119,6 +158,8 @@ void AsyncLogger::WriterLoop() {
         m_logQueue.pop();
 
         lock.unlock();
+
+        m_notFull.notify_one();
 
         try {
             if (std::holds_alternative<LogMessage>(log_task)) {
@@ -146,7 +187,11 @@ void AsyncLogger::WriterLoop() {
             m_logQueue.swap(temp_queue);
 
             finished = true;
+
             lock.unlock();
+
+            m_notFull.notify_all();
+
             while (!temp_queue.empty()) {
                 if (std::holds_alternative<std::promise<void>>(temp_queue.front())) {
                     std::get<std::promise<void>>(temp_queue.front()).set_exception(m_exception);

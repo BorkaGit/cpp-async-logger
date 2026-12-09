@@ -15,6 +15,7 @@
 #include <ctime>
 #include <sstream>
 #include <iomanip>
+#include <unordered_set>
 
 static std::string MakeExpectedLogLine(std::string_view level, std::string_view message) {
     std::string expected_line;
@@ -703,5 +704,157 @@ TEST(AsyncLoggerTests, ConcurrentProducerThreadIds)
 
     for (std::size_t message_count : message_counts) {
         ASSERT_EQ(message_count, 100);
+    }
+}
+
+TEST(AsyncLoggerTests, ThrowsOnZeroCapacity)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_throws_on_zero_capacity_test.log";
+
+    std::filesystem::remove(path);
+
+    ASSERT_FALSE(std::filesystem::exists(path));
+
+    ASSERT_THROW(AsyncLogger logger(path, 0), std::invalid_argument);
+
+    EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST(AsyncLoggerTests, LoggingWithCapacityOne)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_logging_with_capacity_one_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path, 1);
+
+    for (std::size_t i = 0; i < 100; ++i) {
+        const std::string message = "Message" + std::to_string(i);
+        logger.Log(LogLevel::Info, message);
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 100);
+
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        EXPECT_TRUE(lines[i].ends_with("Message" + std::to_string(i)));
+    }
+}
+
+TEST(AsyncLoggerTests, ConcurrentLoggingWithSmallCapacity)
+{
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_concurrent_logging_with_small_capacity_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path, 2);
+
+    std::barrier start_barrier(3);
+
+    std::vector<std::thread> producers;
+
+    std::array<std::array<std::string, 100>, 3> input_messages;
+
+    std::unordered_set<std::string> expected_messages;
+
+    for (std::size_t i = 0; i < input_messages.size(); ++i) {
+        for (std::size_t j = 0; j < input_messages[i].size(); ++j) {
+            input_messages[i][j] = "Producer: " + std::to_string(i) + " Message" + std::to_string(j);
+            expected_messages.insert(input_messages[i][j]);
+        }
+    }
+
+    for (auto& input_message_array : input_messages) {
+        producers.emplace_back([&start_barrier, &input_message_array, &logger]() {
+            start_barrier.arrive_and_wait();
+            for (const auto& input_message : input_message_array) {
+                logger.Log(LogLevel::Info, input_message);
+            }
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    logger.Flush();
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 300);
+
+    constexpr std::string_view delimiter = "[INFO] ";
+
+    for (const auto& line : lines) {
+        std::string::size_type line_pos = line.find(delimiter);
+        ASSERT_NE(line_pos, std::string::npos);
+        std::string message = line.substr(line_pos + delimiter.length());
+        EXPECT_EQ(expected_messages.erase(message), 1);
+    }
+
+    EXPECT_TRUE(expected_messages.empty());
+}
+
+TEST(AsyncLoggerTests, ConcurrentFlushWithSmallCapacity) {
+    const auto path = std::filesystem::temp_directory_path()
+                / "async_logger_concurrent_flush_with_small_capacity_test.log";
+
+    std::filesystem::remove(path);
+
+    AsyncLogger logger(path, 1);
+
+    std::barrier start_barrier(3);
+
+    std::vector<std::thread> producers;
+
+    for (std::size_t i = 0; i < 3; ++i) {
+        producers.emplace_back([&start_barrier, &logger]() {
+            start_barrier.arrive_and_wait();
+            for (std::size_t j = 0; j < 100; ++j) {
+                logger.Log(LogLevel::Info, "Message " + std::to_string(j));
+            }
+            logger.Flush();
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    const std::vector<std::string> lines = ReadLines(path);
+
+    ASSERT_EQ(lines.size(), 300);
+}
+
+TEST(AsyncLoggerTests, WaitingProducersRejectOnFailure)
+{
+    constexpr auto path = "/dev/full";
+
+    AsyncLogger logger(path, 1);
+
+    std::barrier start_barrier(3);
+
+    std::vector<std::thread> producers;
+
+    for (std::size_t i = 0; i < 3; ++i) {
+        producers.emplace_back([&start_barrier, &logger]() {
+            start_barrier.arrive_and_wait();
+            EXPECT_THROW({
+            for (std::size_t j = 0; j < 100; ++j) {
+               logger.Log(LogLevel::Info, "Message " + std::to_string(j));
+           }
+           logger.Flush();
+                }, std::ios_base::failure);
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
     }
 }
