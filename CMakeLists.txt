@@ -84,13 +84,18 @@ if (ASYNC_LOGGER_ENABLE_TSAN)
     -fno-omit-frame-pointer
     -g
     -O1
-)
+    )
 
     target_link_options(AsyncLoggerApp PRIVATE
     -fsanitize=thread
-  )
+    )
 
     target_link_options(AsyncLoggerTests PRIVATE
     -fsanitize=thread
-   )
+    )
+
+    target_link_options(AsyncLoggerBenchmarks PRIVATE
+    -fsanitize=thread
+    )
+
 endif()
