@@ -1,62 +1,75 @@
 
 # C++ Async Logger
 
-A lightweight asynchronous file logger written in **C++20**. Log messages are submitted from application threads to a thread-safe queue and written to a file by a dedicated background thread.
+A lightweight, thread-safe asynchronous file logging library
+written in C++20.
 
-This is a learning project focused on C++ concurrency, RAII, synchronization, and clean separation between a library and its example application.
+The project demonstrates modern C++ concurrency, resource
+management, bounded queues, blocking backpressure, exception
+handling, automated testing, and performance benchmarking.
 
 ## Features
 
-- **Asynchronous logging:** `Log()` queues a message instead of performing file I/O on the calling thread.
-- **Thread-safe producers:** multiple threads can submit messages concurrently.
-- **Dedicated writer thread:** a single consumer writes queued messages to a file.
-- **Efficient waiting:** `std::condition_variable` lets the writer sleep when there is no work.
-- **Graceful shutdown:** the destructor drains queued messages and joins the writer thread.
-- **Append mode:** existing log contents are preserved between runs.
-- **Simple CMake setup:** the logger is compiled as a static library and linked by a sample executable.
+- Thread-safe asynchronous logging
+- Multiple producers and a dedicated writer thread
+- Configurable bounded queue with blocking backpressure
+- Synchronous Flush() operation
+- Five configurable log levels
+- Thread-safe log level filtering
+- UTC timestamps with millisecond precision
+- Producer thread identification
+- Background I/O exception propagation
+- Graceful shutdown and queue draining
+- GoogleTest unit and concurrency tests
+- ThreadSanitizer support
+- Throughput and scalability benchmarks
 
-## Requirements
+## Technical Stack
 
-- A C++20-compatible compiler
-- CMake 3.16 or newer
-- Threading support (`std::thread`)
+- C++20
+- STL
+- CMake
+- GoogleTest
+- ThreadSanitizer
+- Linux / WSL2
 
-Developed and tested on Ubuntu under WSL2. Other platforms are not yet verified.
+## Architecture
 
-## Project structure
+```text
+Producer 1 ──┐
+Producer 2 ──┼──> Bounded Queue ──> Writer Thread ──> Log File
+Producer N ──┘
+                  Backpressure
+```
+
+The logger implements the multiple-producer,
+single-consumer (MPSC) pattern.
+
+- Producers submit messages to a mutex-protected queue.
+- The writer thread processes queued tasks in FIFO order.
+- Two condition variables coordinate producers and the writer.
+- Producers block when the queue reaches its capacity.
+- File I/O is performed outside the queue mutex.
+- Flush requests use std::promise and std::future.
+- Background write failures are propagated to callers.
+- The destructor drains pending tasks during normal shutdown.
+
+## Project Structure
 
 ```text
 cpp-async-logger/
-├── CMakeLists.txt
 ├── include/
 │   └── AsyncLogger.hpp
 ├── src/
 │   ├── AsyncLogger.cpp
 │   └── main.cpp
+├── tests/
+│   └── AsyncLoggerTests.cpp
+├── benchmarks/
+│   └── AsyncLoggerBenchmarks.cpp
+├── CMakeLists.txt
 └── README.md
 ```
-
-## Build and run
-
-From the project root:
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build
-./build/AsyncLoggerApp
-```
-
-The sample application writes messages to `application.log` in its **working directory**.
-
-To count the lines in the log file:
-
-```bash
-wc -l application.log
-```
-
-The current sample submits **400 messages**: 100 from the main thread and 100 from each of three additional producer threads. If the log file was empty before running, a successful run should produce 400 lines.
-
-> The logger opens files in append mode, so repeated runs add more lines to the same file.
 
 ## Usage
 
@@ -64,41 +77,180 @@ The current sample submits **400 messages**: 100 from the main thread and 100 fr
 #include "AsyncLogger.hpp"
 
 int main() {
-    AsyncLogger logger("application.log");
+    AsyncLogger logger("application.log", 1024);
 
-    logger.Log("Application started");
-    logger.Log("Processing request");
+    logger.SetLogLevel(LogLevel::Debug);
 
-    // The destructor waits for queued messages to be written.
+    logger.Log(LogLevel::Debug, "Debug information");
+    logger.Log(LogLevel::Info, "Application started");
+    logger.Log(LogLevel::Warning, "Unexpected input");
+    logger.Log(LogLevel::Error, "Operation failed");
+
+    logger.Flush();
 }
 ```
 
-`Log()` returns after queuing the message; it does **not** wait for the writer to finish writing it. The logger must remain alive while other threads call `Log()`.
-
-## How it works
+### Example Output
 
 ```text
-Main thread ────┐
-Producer #1 ────┤
-Producer #2 ────┼──> Thread-safe queue ──> Writer thread ──> application.log
-Producer #3 ────┘
+[2026-12-10 14:30:00.123Z] [Thread: 12345] [INFO] Application started
+[2026-12-10 14:30:00.124Z] [Thread: 12345] [WARNING] Unexpected input
 ```
 
-1. Application threads call `Log()` to enqueue messages under a mutex.
-2. The writer thread waits on a condition variable until messages arrive or shutdown is requested.
-3. The writer removes messages from the queue and performs file I/O without holding the queue mutex.
-4. During destruction, the logger requests shutdown and waits until the writer has processed the remaining queue.
+### Log Levels
 
-## Current limitations and planned improvements
+| Level    | Priority |
+|----------|----------|
+| Debug    | 0        |
+| Info     | 1        |
+| Warning  | 2        |
+| Error    | 3        |
+| Critical | 4        |
 
-This is an early version, not yet intended as a production logging library.
+The default minimum log level is Info.
 
-- [ ] Add a `Flush()` operation that waits for earlier messages and flushes the file stream.
-- [ ] Improve error reporting for write failures in the background thread.
-- [ ] Add automated unit and concurrency tests.
-- [ ] Add log levels and timestamps.
-- [ ] Add cross-platform CI builds.
+### Queue Capacity and Backpressure
 
-## Technical focus
+The default queue capacity is 1024 tasks.
 
-C++20 · `std::thread` · `std::mutex` · `std::condition_variable` · Producer–Consumer · RAII · CMake
+When the queue is full, producer threads block until
+space becomes available or the logger encounters an error.
+
+Messages below the configured minimum log level are
+filtered before waiting for queue capacity.
+
+Both log messages and flush requests occupy queue slots.
+
+## Build and Run
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j
+./build/AsyncLoggerApp
+```
+
+## Testing
+
+The test suite includes 29 tests covering:
+
+- Basic logging and FIFO ordering
+- Concurrent logging
+- Graceful shutdown
+- Synchronous and concurrent flushing
+- Error propagation
+- Log level filtering
+- Timestamps and producer thread IDs
+- Bounded queue behavior
+- Concurrent producers and flush requests
+- Error handling under backpressure
+
+Run the tests:
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+### ThreadSanitizer
+
+```bash
+cmake -S . -B build-tsan \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DASYNC_LOGGER_ENABLE_TSAN=ON
+
+cmake --build build-tsan -j
+ctest --test-dir build-tsan --output-on-failure
+```
+
+## Performance Benchmarks
+
+Benchmarks measure end-to-end throughput, including
+message submission, formatting, file output, and Flush().
+
+### Methodology
+
+- Release build
+- 100,000 messages per run
+- 5 runs per configuration
+- Arithmetic mean of throughput measurements
+- std::chrono::steady_clock
+- Synchronized producer start using std::barrier
+- Producer thread creation excluded from measured time
+- Final Flush() included in measured time
+
+### Producer Scalability
+
+Queue capacity: 1024 tasks.
+
+| Producers | Throughput (messages/s) |
+|----------:|------------------------:|
+| 1         | 214,291                 |
+| 2         | 115,662                 |
+| 4         | 109,699                 |
+| 8         | 109,932                 |
+
+### Queue Capacity Impact
+
+Producer count: 4.
+
+| Queue Capacity | Throughput (messages/s) |
+|---------------:|------------------------:|
+| 1              | 46,847                  |
+| 16             | 107,812                 |
+| 64             | 109,082                 |
+| 256            | 108,007                 |
+| 1024           | 107,421                 |
+| 4096           | 112,604                 |
+| 16384          | 128,961                 |
+
+### Observations
+
+- Increasing the number of producers did not improve
+  throughput in the measured workload.
+- Shared mutex contention and a single writer thread
+  are potential scalability bottlenecks.
+- Small queue capacities may increase blocking and
+  synchronization overhead.
+- Increasing capacity from 1 to 16384 improved
+  measured throughput by approximately 2.75x.
+
+These results are hardware- and workload-dependent.
+Further profiling is required to identify the exact
+performance bottlenecks.
+
+### Run Benchmarks
+
+```bash
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+
+cmake --build build-release \
+    --target AsyncLoggerBenchmarks -j
+
+./build-release/AsyncLoggerBenchmarks
+```
+
+## Current Limitations
+
+- Single writer thread
+- Blocking overflow policy only
+- No automatic file rotation
+- Queue capacity limits task count, not total memory usage
+- Concurrent destruction and logging are not supported
+- Flush() does not guarantee physical disk persistence
+- POSIX-specific UTC timestamp formatting
+- Cross-platform compatibility has not been verified
+
+## Future Improvements
+
+- GitHub Actions CI
+- File rotation
+- Configurable overflow policies
+- Batch processing
+- Performance profiling
+- Cross-platform support
+
+## Technical Concepts
+
+Modern C++ · RAII · Multithreading · Producer–Consumer ·
+Mutexes · Condition Variables · Atomics · Futures ·
+Promises · Backpressure · Exception Safety ·
+Unit Testing · Benchmarking
