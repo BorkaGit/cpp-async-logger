@@ -23,6 +23,15 @@ target_link_libraries(AsyncLoggerLib PUBLIC
         Threads::Threads
 )
 
+#Benchmarks
+add_executable(AsyncLoggerBenchmarks
+        benchmarks/AsyncLoggerBenchmarks.cpp
+)
+
+target_link_libraries(AsyncLoggerBenchmarks PRIVATE
+    AsyncLoggerLib
+)
+
 #Example application
 add_executable(AsyncLoggerApp
         src/main.cpp
