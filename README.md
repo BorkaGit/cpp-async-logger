@@ -1,6 +1,8 @@
 
 # C++ Async Logger
 
+[![C++ CI](https://github.com/BorkaGit/cpp-async-logger/actions/workflows/ci.yml/badge.svg)](https://github.com/BorkaGit/cpp-async-logger/actions/workflows/ci.yml)
+
 A lightweight, thread-safe asynchronous file logging library
 written in C++20.
 
