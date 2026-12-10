@@ -61,7 +61,7 @@ LogLevel AsyncLogger::GetLogLevel() const {
     return m_minimumLevel.load(std::memory_order_relaxed);
 }
 
-void AsyncLogger::Log(LogLevel level, std::string message) {
+void AsyncLogger::Log(std::string message, LogLevel level) {
     {
         std::unique_lock<std::mutex> lock(m_mutex);
 

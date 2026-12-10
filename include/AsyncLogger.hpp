@@ -57,7 +57,7 @@ public:
 
     ~AsyncLogger();
 
-    void Log(LogLevel level, std::string message);
+    void Log(std::string message, LogLevel level = LogLevel::Info);
 
     void SetLogLevel(LogLevel level);
 
